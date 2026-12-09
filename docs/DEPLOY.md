@@ -18,11 +18,14 @@ GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：
 
 | 项 | 值 |
 |---|---|
-| 主机 | 1.94.101.189（华为云 `hcss-ecs-b2e2`，Ubuntu 24.04 / kernel 6.8，root@22） |
-| 资源 | 2C / 1.7Gi 内存（**长期紧张**）/ Docker 29.1.3 |
-| 端口 | **7777**（mn-ws 默认；与同机 mn-rt 的 8790 不冲突） |
-| 同机已有 | `remotetype_server`（mn-rt，8790）、`dataweb-web-1` / `dataweb-api-1`（80）、`guardian_radar_api`（41901）、`napcat`（已 Exited） |
-| 本机 SSH | `ssh root@1.94.101.189` |
+| 主机 | 43.143.58.89（腾讯云 `VM-0-15-ubuntu`，Ubuntu 24.04 / kernel 6.8，ubuntu@22；**2026-12-09 自 1.94.101.189 迁入**） |
+| 资源 | 4C / 3.6Gi 内存 / Docker 29.10.1 |
+| 端口 | **7777**（mn-ws 默认；与同机 mn-rt 的 8790 不冲突；80/443 被 Caddy 占用） |
+| 同机已有 | `remotetype_server`（mn-rt，8790，Docker）、Caddy（80/443/38618） |
+| 本机 SSH | `ssh -i ~/.ssh/43.143.58.89.pem ubuntu@43.143.58.89`；CI 用 `~/.ssh/mn_cicd_deploy`（ed25519） |
+
+> 历史档案：1.94.101.189（华为云，root@22）——mn-ws/mn-rt 服务已停、数据保留可回滚；
+> 该机还跑着 dataweb（80，未迁移）与 guardian_radar_api（41901）。
 
 > 7777 在部署前已确认空闲（`ss -ltnp` 只有 8790 在听）。
 
@@ -34,8 +37,8 @@ GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：
 
 ```bash
 # SSH 部署凭据
-gh secret set HOST -b "1.94.101.189"
-gh secret set USERNAME -b "root"
+gh secret set HOST -b "43.143.58.89"
+gh secret set USERNAME -b "ubuntu"
 gh secret set PORT -b "22"
 gh secret set SSH_KEY < <私钥文件>
 
