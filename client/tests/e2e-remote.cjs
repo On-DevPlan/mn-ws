@@ -9,7 +9,7 @@
  * 验的是「部署完了到底能不能用」。
  *
  * 用法：
- *   set MN_WS_E2E_URL=http://1.94.101.189:7777
+ *   set MN_WS_E2E_URL=http://43.143.58.89:7777
  *   set MN_WS_E2E_TOKEN=<门禁 token>
  *   set MN_WS_E2E_APP=my-api            # 被桥的应用，默认 my-api
  *   node tests/e2e-remote.cjs
@@ -24,7 +24,7 @@
 
 const http = require('node:http');
 
-const BASE = (process.env.MN_WS_E2E_URL || 'http://1.94.101.189:7777').replace(/\/+$/, '');
+const BASE = (process.env.MN_WS_E2E_URL || 'http://43.143.58.89:7777').replace(/\/+$/, '');
 const TOKEN = process.env.MN_WS_E2E_TOKEN || '';
 const APP = process.env.MN_WS_E2E_APP || 'my-api';
 

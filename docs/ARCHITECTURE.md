@@ -63,7 +63,7 @@
 ## 3. 数据转发（一次请求的生命周期）
 
 ```
-手机 GET http://1.94.101.189:7777/nx-kv/api/todo
+手机 GET http://43.143.58.89:7777/nx-kv/api/todo
   │ ① 门禁：X-Mn-Ws-Token（或已登录态）→ Caller{user_id}
   │ ② 路由：app = nx-kv（X-Mn-Ws-Pc 可指定目标 PC）→ 路由表找到桥连接
   │ ③ 封帧：请求行/头/体 → JSON 帧（headers 归一化小写、值成数组、

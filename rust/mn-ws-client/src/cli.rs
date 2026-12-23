@@ -311,6 +311,39 @@ fn setting_set_cmd(args: &Args) -> i32 {
     }
 }
 
+/// 从 ws:// 地址派生同机同端口的 HTTP 基址（serverHttp）。
+///
+/// mn-ws 的 WS 面与 HTTP 面**同端口共存**（架构定死），所以
+/// `ws://host:port/ws` 对应的 HTTP 基址就是 `http://host:port`。
+/// 解析不了（非 ws/wss、非法 URL）返回 None —— 调用方保持原样，
+/// 连接时自然有 normalize_ws_url 报错，不在这里抢先拦。
+fn http_base_from_ws(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let scheme = match u.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        _ => return None,
+    };
+    let host = u.host_str()?;
+    let port = match u.port() {
+        Some(p) => format!(":{p}"),
+        None => String::new(),
+    };
+    Some(format!("{scheme}://{host}{port}"))
+}
+
+/// `--apps a,b` / `--apps "my-api=http://127.0.0.1:9999"` → 白名单数组。
+///
+/// ⚠️ 配置里 `apps` **必须是字符串数组**：`resolve_apps` 只认
+/// `Value::Array`，写成字符串会被当成「没有白名单」——一个都不桥。
+/// 带内联基址的项（`名字=基址`）整条保留，resolve_apps 自己会拆。
+fn apps_flag_to_array(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 /// 起桥 + 起面板（本机 HTTP），并开浏览器。
 fn serve(args: &Args) -> i32 {
     let rt = match tokio::runtime::Runtime::new() {
@@ -321,7 +354,40 @@ fn serve(args: &Args) -> i32 {
         }
     };
     rt.block_on(async move {
-        let cfg = config::read_config_file();
+        // serve 与 bridge start 同款：命令行 flag 覆盖配置并落盘。
+        // ⚠️ 以前 help 写着 serve [--url …] [--apps a,b]（空白名单提示也让用户
+        //    `serve --apps …`），但这里从不读这些 flag —— 用户按提示自救
+        //    （比如 server 迁移后换地址）会被静默无视，症状是「加了 --url
+        //    还是连旧地址」。现在与 bridge start 对齐：flag 覆盖 + 落盘。
+        let mut cfg = config::read_config_file();
+        let mut overridden = false;
+        if let Some(v) = args.flag("apps") {
+            cfg.insert("apps".into(), serde_json::json!(apps_flag_to_array(v)));
+            overridden = true;
+        }
+        if let Some(v) = args.flag("url") {
+            cfg.insert("url".into(), serde_json::json!(v));
+            // HTTP 面（serverHttp）与 WS 面同机同端口：--url 换了 host，
+            // 目录/登录还打旧 host 就「对不上账」——一起派生换掉。
+            if let Some(base) = http_base_from_ws(&v) {
+                cfg.insert("serverHttp".into(), serde_json::json!(base));
+            }
+            overridden = true;
+        }
+        if let Some(v) = args.flag("token") {
+            cfg.insert("token".into(), serde_json::json!(v));
+            overridden = true;
+        }
+        if let Some(v) = args.flag("device-name") {
+            cfg.insert("deviceName".into(), serde_json::json!(v));
+            overridden = true;
+        }
+        if overridden {
+            // flag 是明确意图：落盘让下一次裸 serve 也生效（与 bridge start 一致）。
+            if let Err(e) = config::write_config_file(&cfg) {
+                eprintln!("写配置失败（flag 本次仍生效，但不会记住）: {e}");
+            }
+        }
         let resolved = config::resolve_apps(&cfg);
 
         if resolved.apps.is_empty() {
@@ -375,8 +441,12 @@ fn serve(args: &Args) -> i32 {
         };
 
         println!("面板: http://127.0.0.1:{port}/#/bridge");
+        // 「连接」是进行时，不断言结果 —— 之前写「已连接」是在起桥那一瞬
+        // 无条件打印的：桥还没连上就宣称已连上，紧跟着的「连接断开」让人
+        // 以为程序抽风（server 迁移期用户截图里就是这么先「已连接」后
+        // 「连不上 os error 10060」的）。
         println!(
-            "桥: 已连接 {}（白名单: {}）",
+            "桥: 连接 {}（白名单: {}）",
             cfg.get("url")
                 .and_then(|v| v.as_str())
                 .unwrap_or("(未配置)"),
@@ -411,10 +481,17 @@ fn bridge_cmd_start(args: &Args) -> i32 {
     rt.block_on(async move {
         let mut cfg = config::read_config_file();
         if let Some(v) = args.flag("apps") {
-            cfg.insert("apps".into(), serde_json::json!(v));
+            // 数组落盘（`resolve_apps` 只认数组）—— 原来写成字符串，
+            // `bridge start --apps a,b` 的白名单会被静默当成空。
+            cfg.insert("apps".into(), serde_json::json!(apps_flag_to_array(v)));
         }
         if let Some(v) = args.flag("url") {
             cfg.insert("url".into(), serde_json::json!(v));
+            // 与 serve 同款：--url 换 host 时 serverHttp 一起派生换掉，
+            // 否则目录/登录还打旧 host。
+            if let Some(base) = http_base_from_ws(&v) {
+                cfg.insert("serverHttp".into(), serde_json::json!(base));
+            }
         }
         if let Some(v) = args.flag("token") {
             cfg.insert("token".into(), serde_json::json!(v));
@@ -431,7 +508,7 @@ fn bridge_cmd_start(args: &Args) -> i32 {
         }
         let handle = bridge::start_bridge(&cfg, &resolved).await;
         println!(
-            "桥: 已连接 {}（白名单: {}）",
+            "桥: 连接 {}（白名单: {}）",
             cfg.get("url")
                 .and_then(|v| v.as_str())
                 .unwrap_or("(未配置)"),
@@ -997,8 +1074,10 @@ fn print_sub_help(sub: Option<&str>) {
     };
     match sub {
         "serve" => println!(
-            "mn-ws serve [--port N] [--url ws://…] [--token …] [--apps a,b] [--no-open]\n\n\
-             起桥 + 起面板。面板在 127.0.0.1:<port>，自动开浏览器。"
+            "mn-ws serve [--port N] [--url ws://…] [--token …] [--apps a,b] [--device-name 名] [--no-open]\n\n\
+             起桥 + 起面板。面板在 127.0.0.1:<port>，自动开浏览器。\n\
+             --url/--apps/--token/--device-name 会覆盖配置并落盘；\n\
+             --url 同时派生 serverHttp（HTTP 面），换服务器地址一条命令就够。"
         ),
         "apps" => println!(
             "mn-ws apps list|add|remove|reopen|set|known\n\n\
@@ -1064,5 +1143,51 @@ mod tests {
         let a = parse_args(&argv);
         assert_eq!(a.command, vec!["apps", "add", "my-api"]);
         assert_eq!(a.flag("port"), Some("9999"));
+    }
+
+    #[test]
+    fn http_base_from_ws_swaps_scheme_and_drops_path() {
+        assert_eq!(
+            http_base_from_ws("ws://43.143.58.89:7777/ws").as_deref(),
+            Some("http://43.143.58.89:7777"),
+            "带路径的 ws 地址 → 同机同端口 http 基址"
+        );
+        assert_eq!(
+            http_base_from_ws("ws://127.0.0.1:7777").as_deref(),
+            Some("http://127.0.0.1:7777"),
+            "无路径也成立"
+        );
+        assert_eq!(
+            http_base_from_ws("wss://bridge.example.com/ws").as_deref(),
+            Some("https://bridge.example.com"),
+            "wss → https，默认端口不带冒号"
+        );
+        assert_eq!(
+            http_base_from_ws("http://1.2.3.4:7777"),
+            None,
+            "http(s) 不是 ws 地址，不派生（保持调用方原样）"
+        );
+        assert_eq!(http_base_from_ws("not a url"), None);
+    }
+
+    #[test]
+    fn apps_flag_becomes_a_string_array() {
+        assert_eq!(
+            apps_flag_to_array("nx-nx, jgjh ,pppp,nx-kv"),
+            vec![
+                "nx-nx".to_string(),
+                "jgjh".to_string(),
+                "pppp".to_string(),
+                "nx-kv".to_string()
+            ],
+            "去空白、丢空项、顺序不变"
+        );
+        assert_eq!(
+            apps_flag_to_array("my-api=http://127.0.0.1:9999"),
+            vec!["my-api=http://127.0.0.1:9999".to_string()],
+            "内联基址整条保留 —— resolve_apps 自己会拆"
+        );
+        assert!(apps_flag_to_array("").is_empty());
+        assert!(apps_flag_to_array(" , ,").is_empty());
     }
 }
