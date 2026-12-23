@@ -65,6 +65,27 @@ curl -H 'X-Mn-Ws-Token: <门禁TOKEN>' \
      'http://<服务器>:7777/my-api/api/ping'
 ```
 
+**拿到最新版 / 服务器迁移后换地址**：
+
+```bash
+# ① 确认拿到的是 npm 上最新发布版（不是本机全局装的旧 mn-ws）
+npx --yes mn-ws@latest version
+
+# ② 服务器迁移后换地址：0.8.1 起 serve 真正认 --url（覆盖配置并落盘，
+#    同时派生 serverHttp）—— 一条命令就够
+npx --yes mn-ws@latest serve --url ws://<新服务器>:7777/ws
+```
+
+- **npm latest 只到 0.8.0**（2026-11-14 发布）：该版 `serve` **不读** `--url/--apps/--token`
+  （help 声称支持，实际被静默无视）。0.8.0 上要换地址只能二选一：
+  - 手改 `~/.mn-ws/config.json` 的 `url` **与** `serverHttp`（两者同机同端口）；
+  - 或 `npx --yes mn-ws@0.8.0 bridge start --url ws://<新服务器>:7777/ws`（会落盘 `url`，
+    但**不**派生 `serverHttp`）→ Ctrl-C → 再 `npx --yes mn-ws@0.8.0 serve`。
+    ⚠️ 0.8.0 的 `bridge start --apps` 会把白名单写成字符串（等于清空），别带 `--apps`。
+- **版本纪律**：仓库 `main` 领先 npm 不代表 `npx` 能拿到 —— 必须走
+  「改 `client/package.json` 版本 → `node scripts/sync-optional-deps.mjs` → commit →
+  **打 tag `v<版本>`**」，由 `release.yml` 发 npm（push main **不**发 npm）。
+
 **本地开发**：
 
 ```bash
